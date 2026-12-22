@@ -1,0 +1,22 @@
+[tables.orders]
+key = ["order_id"]
+time_column = "ordered_at"
+max_age_days = 30
+label = "returned"
+split = "fold"
+entity = ["customer_id"]
+groups = ["region"]
+ranges = { quantity = [1, 100] }
+
+[tables.customers]
+key = ["customer_id"]
+
+[[references]]
+table = "orders"
+columns = ["customer_id"]
+to_table = "customers"
+to_columns = ["customer_id"]
+
+[budget]
+min = { uniqueness = 0.95, consistency = 0.95, validity = 0.95, learning = 0.9 }
+audits = { "key-unique" = "error", "references-resolve" = "error", "outliers" = "warn" }

@@ -1,0 +1,131 @@
+"""Train/test splits: what sits on both sides. Works on a split column or on two files."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+from assay.config import Settings
+from assay.gatherers.base import HEURISTIC, MEASURED, Finding, Findings
+from assay.gatherers.tables import Table, Tables, is_id_name
+from assay.measures.base import at_rows, measure, positions, show
+from assay.measures.hashing import chance_pairs, row_hash
+from assay.measures.rows import feature_columns
+
+HELD_OUT = {"test", "testing", "val", "valid", "validation", "dev", "holdout", "eval"}
+
+
+@dataclass
+class Split:
+    train: Table
+    test: Table
+    in_train: np.ndarray
+    in_test: np.ndarray
+    column: str | None  # the split column, when one table holds both sides
+
+    @property
+    def place(self) -> str:
+        return self.train.name if self.column else f"{self.train.name} / {self.test.name}"
+
+
+def splits(tables: Tables) -> tuple[list[Split], list[str]]:
+    out, notes = [], []
+    if tables.split:
+        train, test = (tables.tables[n] for n in tables.split)
+        out.append(Split(train, test, np.ones(train.n, bool), np.ones(test.n, bool), None))
+        if tables.split_guessed:
+            notes.append(f"read {train.name} and {test.name} as a split, going by their names")
+    for t in tables:
+        column = t.config.split
+        if column is None:
+            for c in t.columns.values():
+                if c.kind == "category" and c.distinct <= 4:
+                    seen = {str(v).strip().casefold() for v in c.raw.dropna().unique()}
+                    if "train" in seen and seen - {"train"} and seen - {"train"} <= HELD_OUT:
+                        column = c.name
+                        notes.append(f"read {t.name}.{column} as the split, going by its values")
+        if column is None:
+            continue
+        side = t.columns[column].raw.astype("string").str.strip().str.casefold()
+        trained = side.isin(["train", "training"])
+        if not trained.any():
+            biggest = side.value_counts().index[0]
+            trained = side == biggest
+            notes.append(f"no {t.name}.{column} value is called train; took {biggest!r}")
+        trained = trained.fillna(False).to_numpy(dtype=bool)
+        out.append(Split(t, t, trained, side.notna().to_numpy(dtype=bool) & ~trained, column))
+    return out, notes
+
+
+@measure("split_rows")
+def split_rows(tables: Tables, s: Settings) -> Findings:
+    found, notes = splits(tables)
+    out = Findings(notes=notes)
+    for sp in found:
+        held_out = set(feature_columns(sp.test, s))
+        shared = [c for c in feature_columns(sp.train, s) if c in held_out and c != sp.column
+                  and sp.train.columns[c].kind == sp.test.columns[c].kind]
+        if not shared or not sp.in_test.any():
+            continue
+        out.checked += 1
+        seen = pd.unique(row_hash(sp.train, shared)[sp.in_train])
+        hit = np.isin(row_hash(sp.test, shared), seen) & sp.in_test
+        if hit.any():
+            n, total = int(hit.sum()), int(sp.in_test.sum())
+            chance = chance_pairs(sp.train, shared, total) * sp.in_train.mean()
+            out.items.append(Finding(
+                sp.place, "", f"held-out rows whose features also appear in train "
+                f"({min(chance, total):,.0f} expected by chance)", n / total,
+                MEASURED if chance < 0.1 * n else HEURISTIC, n,
+                at_rows(sp.test, [], positions(hit), s)))
+    return out
+
+
+@measure("split_entities")
+def split_entities(tables: Tables, s: Settings) -> Findings:
+    found, notes = splits(tables)
+    out = Findings(notes=notes)
+    for sp in found:
+        declared = sp.train.config.entity or sp.test.config.entity
+        ids = [c for c in sp.train.columns if is_id_name(c) and c in sp.test.columns
+               and c not in sp.train.key and sp.train.columns[c].distinct < sp.train.n]
+        for names in [declared] if declared else [[c] for c in ids]:
+            out.checked += 1
+            train = pd.unique(row_hash(sp.train, names)[sp.in_train])
+            side = row_hash(sp.test, names)
+            hit = np.isin(side, train) & sp.in_test
+            for c in names:
+                hit &= sp.test.columns[c].raw.notna().to_numpy()
+            if hit.any():
+                n, total = int(hit.sum()), int(sp.in_test.sum())
+                distinct = len(np.unique(side[hit]))
+                out.items.append(Finding(
+                    sp.place, " + ".join(names), f"held-out rows whose {' + '.join(names)} is "
+                    f"also in train ({distinct:,} distinct)", n / total,
+                    MEASURED if declared else HEURISTIC, n,
+                    at_rows(sp.test, names, positions(hit), s)))
+    return out
+
+
+@measure("split_time")
+def split_time(tables: Tables, s: Settings) -> Findings:
+    found, notes = splits(tables)
+    out = Findings(notes=notes)
+    for sp in found:
+        tc = sp.train.time_column
+        if not tc or tc != sp.test.time_column:
+            continue
+        out.checked += 1
+        train = sp.train.columns[tc].values[sp.in_train]
+        test = sp.test.columns[tc].values
+        end = train[train <= pd.Timestamp(s.now)].max()  # one date typed wrong is not the end
+        early = (test <= end).to_numpy(dtype=bool) & sp.in_test
+        if early.any():
+            n, total = int(early.sum()), int(sp.in_test.sum())
+            out.items.append(Finding(
+                sp.place, tc, f"held-out rows dated on or before the end of train ("
+                f"{show(sp.train, tc, end, s)})",
+                n / total, HEURISTIC, n, at_rows(sp.test, [tc], positions(early), s)))
+    return out
