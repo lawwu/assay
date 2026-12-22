@@ -9,13 +9,13 @@ assay fits a small one itself.
 An assay tests a metal for purity. This does the same for data.
 
 ```bash
-uv sync
-uv run assay audit data.csv --label churned           # writes .assay/ beside the data
-uv run assay audit data.csv --label churned --split fold --entity customer_id --time signed_up
-uv run assay audit warehouse/                        # a folder of tables, checked together
-uv run assay audit warehouse/ --budget budget.toml   # exits 1 if the budget fails
-uv run assay checks                                  # list every check
-uv run assay init warehouse/                         # starter assay.toml
+uv tool install git+https://github.com/lawwu/assay   # or clone it, `uv sync`, and use `uv run assay`
+assay audit data.csv --label churned           # writes .assay/ beside the data
+assay audit data.csv --label churned --split fold --entity customer_id --time signed_up
+assay audit warehouse/                        # a folder of tables, checked together
+assay audit warehouse/ --budget budget.toml   # exits 1 if the budget fails
+assay checks                                  # list every check
+assay init warehouse/                         # starter assay.toml
 ```
 
 `--no-examples` keeps data values out of the report. Columns that look like personal data are
@@ -59,11 +59,36 @@ The full list goes to `*-recheck.csv` beside the report, most doubtful first.
 So silence is not proof: few wrong labels in a small table go unseen. And an outcome that is
 partly luck looks just like wrong labels, because in the data it is the same thing.
 
+**How it judges one strong column.** A column that explains 90% of the label by itself is always
+questioned. Below that, strength can't separate a leak from a good predictor, but mistakes can. An
+honest predictor is sure at its extremes and wrong in the middle, where the classes meet. A copy of
+the label with a few wrong entries is wrong equally often everywhere; assay looks for that in columns
+that explain 65% or more. When the label is a number, a copy puts at least 80% of rows in almost the
+label's own order and the rest far off, where an honest predictor is a little off nearly everywhere.
+Measured on columns whose nature is known (`examples/noisy_leaks.py`, 100 draws each):
+
+| Column | 400 rows | 1,500 rows | 6,000 rows |
+| --- | --- | --- | --- |
+| *Leaks:* a yes/no flag, 3% wrong | 100% flagged | 100% | 100% |
+| the same, when only 10% are yes | 85% | 99% | 100% |
+| days since an event, 3% wrong | 27% | 98% | 100% |
+| a number copied, 5% wrong | 100% | 100% | 100% |
+| the same, for a skewed number | 100% | 100% | 100% |
+| *Honest:* five shapes of steep yes/no predictor | 0% | 1% at most | 0% |
+| two overlapping groups | 1% | 0% | 0% |
+| three well-separated groups | 7% | 1% | 15% (all by the 90% rule) |
+| a closely related number (r = 0.93) | 0% | 0% | 0% |
+
+Two kinds can't be told apart from data alone, so a finding here is always a question, never a
+measured fact. An honest yes/no test that is right 95% of the time looks exactly like a leaked flag
+and is flagged. A leak that is itself graded, such as an amount that only tends to be higher
+afterwards, looks like an honest predictor, and is flagged only above 90%.
+
 Leakage follows the parts of [Kapoor and Narayanan's
 taxonomy](https://doi.org/10.1016/j.patter.2023.100804) (2023) that data can show: duplicates across
 the split (their L1.4), features that are not legitimate (L2), time (L3.1), rows that are not independent
-(L3.2) and an unrepresentative test set (L3.3). Steps fitted before the split (L1.2, L1.3) happen in code,
-which `plumb` reads.
+(L3.2) and an unrepresentative test set (L3.3). Steps fitted before the split (L1.2, L1.3) happen in
+code, which [plumb](https://github.com/lawwu/plumb) reads.
 
 ## How it scores
 
@@ -153,9 +178,10 @@ Read in December 2026 from each project's own pages.
 | [AIDRIN](https://github.com/idtlab/AIDRIN) | "AI data readiness" metrics, including privacy and FAIR | The closest in spirit. Reports metrics; its docs describe no overall score or quality gate |
 
 assay reuses the *formats* rather than the packages: it reads Croissant, Frictionless
-`datapackage.json`, UCI `.names` files and CSV data dictionaries. The design, and parts of the report and
-budget code, come from `plumb`. Dependencies are numpy, pandas, pyarrow and scikit-learn. For BigQuery metadata
-use `sounding`; assay reads files.
+`datapackage.json`, UCI `.names` files and CSV data dictionaries. The design, and parts of the report
+and budget code, come from [plumb](https://github.com/lawwu/plumb), which audits the model and its
+code. Dependencies are numpy, pandas, pyarrow and scikit-learn. For BigQuery metadata use
+[sounding](https://github.com/lawwu/sounding); assay reads files.
 
 ISO/IEC 5259-2:2024 (data quality measures for machine learning) would suit the second half of the
 rubric. It is paywalled and I could not read its list of measures, so assay does not claim to
@@ -222,6 +248,7 @@ uv run assay audit examples/factory_messy  # learning problems: wrong labels, le
 uv run assay audit examples/shop_messy     # record problems; the budget fails, exit status 1
 uv run assay audit examples/shop_clean     # no findings, budget passes
 uv run python examples/label_noise.py      # the label-error study above
+uv run python examples/noisy_leaks.py      # the one-column leak study above
 uv run pytest && uv run ruff check && uv run ty check
 ```
 

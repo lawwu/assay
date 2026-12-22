@@ -229,7 +229,9 @@ check("label-copies", "No column copies the label", "Columns that copy the label
 check("one-column-answers", "No column nearly settles the label alone",
       "Columns that nearly settle the label alone",
       "Columns that by themselves explain 90% of the label, or half of it just by being filled in "
-      "or empty. Some are honest; ask of each whether it is known when the prediction is made.",
+      "or empty. Also columns that look like a copy of the label with mistakes in it: they explain "
+      "65% and are wrong at random, where an honest predictor is mostly wrong where the classes "
+      "meet, or follow a number label almost exactly in 80% of rows. Some are honest; ask of each whether it is known when the prediction is made.",
       measure="giveaways", nothing=NO_LABEL)
 check("label-order", "File order says nothing about the label",
       "The label can be read from the row's place or key",

@@ -89,6 +89,7 @@ DEFAULT_LIMITS: dict[str, float] = {
     "outlier_gap": 3.0,  # times farther from the median than the next value in
     "same_correlation": 0.995,  # two columns this correlated carry one fact
     "leak_skill": 0.9,  # one column explaining this share of the label is suspect
+    "leak_copy": 0.65,  # or this share of a class label, if its mistakes look random
     "leak_missing": 0.5,  # and so is one whose being empty explains this much
     "order_skill": 0.1,  # share of the label explained by a row's place in the file
     "probe_rows": 20_000,  # labeled rows the probe model learns from

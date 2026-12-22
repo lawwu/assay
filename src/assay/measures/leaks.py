@@ -7,12 +7,16 @@ import pandas as pd
 
 from assay.config import Settings
 from assay.gatherers.base import HEURISTIC, Finding, Findings
-from assay.gatherers.tables import Table, Tables
+from assay.gatherers.tables import Column, Table, Tables
 from assay.measures.base import measure
 from assay.measures.columns import is_class, label_mix
 from assay.measures.rows import feature_columns
 
 BINS = 50
+MIN_MISTAKES = 20  # fewer than this can't show whether a graded column's mistakes are random
+STEADY = 0.5  # random mistakes give 1, an honest graded column 0 to 0.35 in trials
+NEAR = 0.02  # a number is copied when it lands this close, in the label's order of rows
+MOST = 0.8  # and when that holds for this share of rows
 
 
 def _bins(t: Table, name: str, bins: int = BINS) -> np.ndarray:
@@ -44,6 +48,55 @@ def alone(codes: np.ndarray, y: np.ndarray, classes: int | None, half: np.ndarra
             loss -= np.log(table[b, y[~train]]).sum()
             base -= np.log(prior[y[~train]]).sum()
     return float(1 - loss / base) if base > 0 else 0.0
+
+
+def random_mistakes(codes: np.ndarray, y: np.ndarray, classes: int, half: np.ndarray) -> float:
+    """Whether a column that nearly gives the class is a copy of it with mistakes. Returns the
+    share of rows it gets right if so, else 0.
+
+    An honest predictor is sure at its extremes and wrong in the middle, where the classes meet.
+    A copy with a few wrong entries is wrong equally often everywhere. So, among the rows given
+    each answer, compare mistakes in the surer half with an even spread. A column with one value
+    per answer has no middle, so it always passes: from the data alone, an honest yes/no test
+    that is nearly always right can't be told from a leak."""
+    size, early, wrong, graded = int(codes.max(initial=0)) + 1, 0.0, 0.0, False
+    for train in (half, ~half):
+        prior = (np.bincount(y[train], minlength=classes) + 0.5) / (train.sum() + classes / 2)
+        table = np.bincount(codes[train] * classes + y[train], minlength=size * classes)
+        table = table.reshape(size, classes) + prior
+        table /= table.sum(axis=1, keepdims=True)
+        says, sure, b = table.argmax(axis=1), table.max(axis=1), codes[~train]
+        rows = np.bincount(b, minlength=size).astype(float)
+        missed = np.bincount(b, y[~train] != says[b], size)
+        wrong += missed.sum()
+        for answer in range(classes):
+            g = np.flatnonzero((says == answer) & (rows > 0))
+            g = g[np.argsort(-sure[g], kind="stable")]
+            graded |= len(g) > 1
+            before = np.cumsum(rows[g]) - rows[g]
+            early += (missed[g] * np.clip((rows[g].sum() / 2 - before) / rows[g], 0, 1)).sum()
+    if graded and wrong < MIN_MISTAKES:
+        return 0.0
+    return 1 - wrong / len(y) if 2 * early >= STEADY * wrong else 0.0
+
+
+def copied_numbers(c: Column, rows: np.ndarray, y: np.ndarray) -> float:
+    """The same question for a label that is a number: the share of rows where the column's
+    neighbors in value have all but the same label, if that is most rows, else 0. An honest
+    predictor is a little off nearly everywhere; a copy with mistakes is exact, or far off. The
+    share of the label explained is no guide here: in a skewed label a few huge values rule it."""
+    if c.kind not in {"numeric", "datetime"}:
+        return 0.0
+    x = c.values.iloc[rows].reset_index(drop=True).rank().to_numpy()
+    known = np.isfinite(x)
+    z = y[known][np.argsort(x[known], kind="stable")]
+    # Half the labels being one value would put most rows near each other whatever the column.
+    if len(z) < 100 or np.median(np.abs(z - np.median(z))) == 0:
+        return 0.0
+    place = pd.Series(z).rank(pct=True).to_numpy()  # places, so a long tail has no more say
+    around = np.median([np.roll(place, k) for k in (-2, -1, 1, 2)], axis=0)[2:-2]
+    near = float((np.abs(place[2:-2] - around) <= NEAR).mean() * known.mean())
+    return near if near >= MOST else 0.0
 
 
 def _target(t: Table, s: Settings) -> tuple[np.ndarray, np.ndarray, int | None, np.ndarray] | None:
@@ -91,6 +144,15 @@ def giveaway_columns(t: Table, s: Settings) -> tuple[list[tuple[str, str]], list
                 why = (f"explains {share:.0%} of the label by itself; would it be known when the "
                        "prediction is made?")
                 suspects.append((name, why))
+            elif k is None or share >= s.limits["leak_copy"]:
+                right = copied_numbers(c, rows, y) if k is None else \
+                    random_mistakes(_bins(t, name, bins)[rows], y, k, half)
+                if right:
+                    why = (f"gives the label in {right:.0%} of rows, and its mistakes look random"
+                           if k else f"settles the label almost exactly in {right:.0%} of rows")
+                    why += (", as in a copy with errors; would it be known when the prediction is "
+                            "made?")
+                    suspects.append((name, why))
     t.cache["giveaways"] = suspects, shares
     return suspects, shares
 
@@ -106,7 +168,8 @@ def probe_leaves_out(t: Table, s: Settings) -> list[str]:
 
 @measure("giveaways")
 def giveaways(tables: Tables, s: Settings) -> Findings:
-    """Columns that nearly settle the label alone, or whose being empty largely settles it."""
+    """Columns that nearly settle the label alone, that look like a copy of it with mistakes, or
+    whose being empty largely settles it."""
     out = Findings()
     for t in tables:
         suspects, shares = giveaway_columns(t, s)

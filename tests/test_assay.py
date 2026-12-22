@@ -510,6 +510,68 @@ def test_a_leak_is_named_and_kept_out_of_the_probe_until_accepted(tmp_path):
     assert not found(r, "one-column-answers") and not found(r, "learnable")
 
 
+def flipped(rng, y, share):
+    return np.where(rng.random(len(y)) < share, 1 - y, y)
+
+
+NOISY_LEAKS = {
+    "a flag, 3% wrong": lambda rng, y: flipped(rng, y, 0.03),
+    "the same, scaled": lambda rng, y: flipped(rng, y, 0.03) * 2.1 - 0.7,
+    "missing for 5% of yes": lambda rng, y: np.where(rng.random(len(y)) < 0.05, 0, y),
+    "days since, 3% wrong": lambda rng, y: np.where(
+        flipped(rng, y, 0.03) == 1, rng.uniform(0, 30, len(y)), rng.uniform(31, 400, len(y))),
+}
+
+
+@pytest.mark.parametrize("kind", NOISY_LEAKS)
+def test_a_leak_with_a_few_wrong_entries_is_still_a_leak(tmp_path, kind):
+    df, rng = rows(3000)
+    df["y"] = (df["a"] + rng.normal(0, 1, len(df)) > 0).astype(int)
+    df["leak"] = NOISY_LEAKS[kind](rng, df["y"].to_numpy())
+    r = table(tmp_path, df, '[tables.t]\nlabel = "y"')
+    f = found(r, "one-column-answers")
+    assert [x["column"] for x in f] == ["leak"]
+    assert "mistakes look random" in f[0]["what"] and f[0]["basis"] == "heuristic"
+    assert "possible leaks: leak" in note(r, "learnable")
+
+
+@pytest.mark.parametrize("skewed", [False, True])
+def test_a_number_copied_with_a_few_wrong_entries_is_a_leak(tmp_path, skewed):
+    df, rng = rows(3000)
+    y = np.exp(df["a"] + df["b"]) if skewed else df["a"] + df["b"]
+    df["y"] = y + rng.normal(0, 0.1, len(df))
+    df["leak"] = np.where(rng.random(len(df)) < 0.06, rng.permutation(df["y"]), df["y"]) * 1.2 + 3
+    f = found(table(tmp_path, df, '[tables.t]\nlabel = "y"'), "one-column-answers")
+    assert [x["column"] for x in f] == ["leak"] and "almost exactly" in f[0]["what"]
+
+
+@pytest.mark.parametrize("n", [400, 3000])
+@pytest.mark.parametrize("kind", ["steep", "few levels", "rare", "two groups", "number"])
+def test_an_honest_strong_column_is_not_called_a_leak(tmp_path, kind, n):
+    df, rng = rows(n)
+    x = df["a"].to_numpy()
+    chance = 1 / (1 + np.exp(-12 * (x - (1.3 if kind == "rare" else 0))))
+    df["y"] = (rng.random(n) < chance).astype(int)
+    if kind == "few levels":
+        df["a"] = np.clip(np.round(2 * x), -4, 4)
+    elif kind == "two groups":
+        df["a"] = 3.3 * df["y"] + rng.normal(size=n)
+    elif kind == "number":
+        df["y"] = x + rng.normal(0, 0.4, n)
+    r = table(tmp_path, df, '[tables.t]\nlabel = "y"')
+    assert not found(r, "one-column-answers")
+    assert not found(r, "learnable")  # still there for the probe to learn from
+
+
+def test_strong_measurements_of_real_tumors_are_not_leaks(tmp_path):
+    from sklearn.datasets import load_breast_cancer
+
+    df = load_breast_cancer(as_frame=True).frame.rename(columns={"target": "y"})
+    r = table(tmp_path, df, '[tables.t]\nlabel = "y"')
+    assert "worst perimeter 6" in note(r, "one-column-answers")  # over 60% alone
+    assert not found(r, "one-column-answers")
+
+
 def test_a_key_that_predicts_the_label_is_reported(tmp_path):
     df, rng = rows()
     df["y"] = np.where(rng.random(len(df)) < 0.5, "yes", "no")
