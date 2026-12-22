@@ -20,6 +20,10 @@ def render(report: dict[str, Any]) -> str:
     for c in report["categories"].values():
         _, icon, word = status(c["score"])
         out.append(f"| {c['title']} | {points(c['score'])} | {icon} {word} |")
+    if report["fixFirst"]:
+        out += ["", "## Fix first", ""]
+        out += [f"{i}. **{x['title']}.** {_cell(x['found'])}. {x['fix']}"
+                for i, x in enumerate(report["fixFirst"], 1)]
     audits = report["audits"].values()
     failing = sorted((a for a in audits if a["score"] is not None and a["score"] < 1),
                      key=lambda a: a["score"])

@@ -1,0 +1,12 @@
+[tables.parts]
+key = ["part_id"]
+time_column = "made_at"
+label = "defect"
+split = "fold"
+groups = ["line"]
+
+[tables.quotes]
+label = "won"
+
+[tables.scans]
+label = "grade"

@@ -18,5 +18,5 @@ to_table = "customers"
 to_columns = ["customer_id"]
 
 [budget]
-min = { uniqueness = 0.95, consistency = 0.95, validity = 0.95, learning = 0.9 }
+min = { uniqueness = 0.95, consistency = 0.95, validity = 0.95, labels = 0.9, leakage = 0.9 }
 audits = { "key-unique" = "error", "references-resolve" = "error", "outliers" = "warn" }

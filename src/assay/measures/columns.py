@@ -452,6 +452,12 @@ def constant(tables: Tables, s: Settings) -> Findings:
 
 def same_fact(t: Table, s: Settings) -> list[tuple[str, str, str, str]]:
     """Pairs of columns that carry one fact: (a, b, how, basis)."""
+    if "same_fact" not in t.cache:
+        t.cache["same_fact"] = _same_fact(t, s)
+    return t.cache["same_fact"]
+
+
+def _same_fact(t: Table, s: Settings) -> list[tuple[str, str, str, str]]:
     cols = [c for c in t.columns.values() if c.distinct > 1]
     pairs: dict[tuple[str, str], tuple[str, str]] = {}
     codes: dict[str, np.ndarray] = {}
@@ -513,8 +519,16 @@ def redundant(tables: Tables, s: Settings) -> Findings:
     return out
 
 
-def _label_mix(t: Table, s: Settings) -> list[str]:
+def label_mix(t: Table, s: Settings) -> list[str]:
     """Number columns whose weighted sum is the label, as casual + registered = total."""
+    if not t.config.label:
+        return []
+    if "label_mix" not in t.cache:
+        t.cache["label_mix"] = _exact_mix(t, s)
+    return t.cache["label_mix"]
+
+
+def _exact_mix(t: Table, s: Settings) -> list[str]:
     label = t.columns[t.config.label or ""]
     copies = {name for name, _, _ in copies_of_label(t, s)}
     names = [c.name for c in t.columns.values() if c.kind == "numeric" and c.distinct > 1
@@ -543,7 +557,7 @@ def label_copies(tables: Tables, s: Settings) -> Findings:
         out.checked += 1
         out.items += [Finding(t.name, other, f"gives the label away: {how}", 1.0, basis)
                       for other, how, basis in copies_of_label(t, s)]
-        if mix := _label_mix(t, s):
+        if mix := label_mix(t, s):
             out.items.append(Finding(t.name, " + ".join(mix), "together give the label away: it "
                                      "is an exact weighted sum of them", 1.0))
     return out

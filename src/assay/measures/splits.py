@@ -11,7 +11,7 @@ from assay.config import Settings
 from assay.gatherers.base import HEURISTIC, MEASURED, Finding, Findings
 from assay.gatherers.tables import Table, Tables, is_id_name
 from assay.measures.base import at_rows, measure, positions, show
-from assay.measures.hashing import chance_pairs, row_hash
+from assay.measures.hashing import chance_pairs, column_hash, row_hash, weight
 from assay.measures.rows import feature_columns
 
 HELD_OUT = {"test", "testing", "val", "valid", "validation", "dev", "holdout", "eval"}
@@ -80,7 +80,38 @@ def split_rows(tables: Tables, s: Settings) -> Findings:
                 f"({min(chance, total):,.0f} expected by chance)", n / total,
                 MEASURED if chance < 0.1 * n else HEURISTIC, n,
                 at_rows(sp.test, [], positions(hit), s)))
+        near = _almost_in_train(sp, shared) & sp.in_test & ~hit
+        if near.any():
+            n = int(near.sum())
+            out.items.append(Finding(
+                sp.place, "", "held-out rows that match a training row in all but one column, or "
+                "but for case, spaces and the 5th digit", n / int(sp.in_test.sum()), HEURISTIC, n,
+                at_rows(sp.test, [], positions(near), s)))
     return out
+
+
+def _almost_in_train(sp: Split, shared: list[str]) -> np.ndarray:
+    """Held-out rows that meet a training row once one column is left out, wherever that is
+    much more than chance would give."""
+    near = np.zeros(sp.test.n, dtype=bool)
+    vary = [c for c in shared if sp.train.columns[c].distinct > 1]
+    if len(vary) < 5:
+        return near
+
+    def parts(t: Table) -> dict[str, np.ndarray]:
+        return {c: column_hash(t.columns[c], loose=True) * weight(c) for c in vary}
+
+    a = parts(sp.train)
+    b = a if sp.test is sp.train else parts(sp.test)
+    whole_a, whole_b = (np.sum(list(p.values()), axis=0, dtype="uint64") for p in (a, b))
+    for drop in [None, *vary]:
+        x, y = (whole_a, whole_b) if drop is None else (whole_a - a[drop], whole_b - b[drop])
+        hit = np.isin(y, pd.unique(x[sp.in_train])) & sp.in_test & ~near
+        if hit.any():
+            chance = chance_pairs(sp.train, [c for c in vary if c != drop], int(sp.in_test.sum()))
+            if chance * sp.in_train.mean() < 0.1 * hit.sum():
+                near |= hit
+    return near
 
 
 @measure("split_entities")

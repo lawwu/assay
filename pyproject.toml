@@ -1,7 +1,7 @@
 [project]
 name = "assay"
 version = "0.1.0"
-description = "A Lighthouse-style auditor for datasets, scored on the six DAMA UK data quality dimensions."
+description = "A Lighthouse-style auditor for machine learning datasets: labels, leakage, coverage, signal and data quality."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -9,6 +9,7 @@ dependencies = [
     "numpy>=2.0",
     "pandas>=3.0",  # text has its own dtype from 3.0 on; 2.x would need a second path
     "pyarrow>=17",
+    "scikit-learn>=1.6",  # its extra-trees take missing values from 1.6 on
 ]
 
 [project.scripts]

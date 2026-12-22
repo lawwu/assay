@@ -74,6 +74,13 @@ DEFAULT_TOLERANCES: dict[str, tuple[float, float]] = {
     "overlap": (0.001, 0.05),  # share of test rows or entities also in train
     "accuracy": (0.01, 0.1),  # share of rows found wrong in the [accuracy] check
     "time_order": (0.01, 0.5),  # share of test rows from before the end of train
+    "missing_labels": (0.0, 0.2),  # share of rows without a label
+    "label_errors": (0.0, 0.1),  # share of labels that look wrong at random
+    "shift": (0.1, 0.5),  # how differently a column is spread, 0 to 1
+    "unseen": (0.01, 0.1),  # share of held-out rows with a value train never saw
+    "told_apart": (0.15, 0.7),  # 2 x AUC - 1 of a probe telling held-out rows from train
+    "enough_rows": (0.03, 0.2),  # share of the label still gained by doubling the rows
+    "test_margin": (0.05, 0.25),  # how far off a held-out score could be by luck
 }
 # Plain settings, also overridable in [budget] tolerances.
 DEFAULT_LIMITS: dict[str, float] = {
@@ -81,6 +88,10 @@ DEFAULT_LIMITS: dict[str, float] = {
     "min_class_ratio": 0.2,  # smallest class, as a share of an even split
     "outlier_gap": 3.0,  # times farther from the median than the next value in
     "same_correlation": 0.995,  # two columns this correlated carry one fact
+    "leak_skill": 0.9,  # one column explaining this share of the label is suspect
+    "leak_missing": 0.5,  # and so is one whose being empty explains this much
+    "order_skill": 0.1,  # share of the label explained by a row's place in the file
+    "probe_rows": 20_000,  # labeled rows the probe model learns from
 }
 
 

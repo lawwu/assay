@@ -13,6 +13,7 @@ config or read error.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
 from pathlib import Path
@@ -101,12 +102,28 @@ def cmd_audit(args) -> int:
         if ext in wanted:
             (out / f"{stem}.{ext}").write_text(render(), encoding="utf-8")
 
+    recheck = out / f"{stem}-recheck.csv"
+    recheck.unlink(missing_ok=True)  # one from an earlier run would mislead
+    if plain["recheck"]:
+        with recheck.open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, list(plain["recheck"][0]))
+            w.writeheader()
+            w.writerows(plain["recheck"])
+
     for c in report["categories"].values():
         print(f"  {c['title']:<18} {html.points(c['score']):>3}")
     m = report["summary"]
     print(f"{m['measured']} measured findings, {m['heuristic']} to review "
           f"({report['timing']['total']:.1f}s)")
+    if report["fixFirst"]:
+        print("fix first:")
+        for i, x in enumerate(report["fixFirst"], 1):
+            print(f"  {i}. {x['title']}: {x['found']}")
+    for w in report["runWarnings"]:
+        print(f"note: {w}")
     print(f"wrote {out / stem}.{{{','.join(sorted(wanted))}}}")
+    if plain["recheck"]:
+        print(f"wrote {recheck}: {len(plain['recheck'])} labels to recheck, most doubtful first")
     b = report["budget"]
     if b is None:
         return 0

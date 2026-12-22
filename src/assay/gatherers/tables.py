@@ -6,6 +6,8 @@ over: lines it had to skip, blank and repeated headers, and encodings that faile
 
 from __future__ import annotations
 
+import csv
+import itertools
 import re
 import warnings
 from dataclasses import dataclass, field
@@ -107,6 +109,19 @@ def _delimiter(line: str) -> str:
     return best if counts[best] else ","
 
 
+ROW_NAME = "row_name"
+
+
+def _has_row_names(path: Path, sep: str, encoding: str) -> bool:
+    """R writes row names with no name for them in the header. Read plainly, such a file has
+    every column shifted one place. A row that merely ends in a separator is not that."""
+    with path.open(encoding=encoding, newline="") as f:
+        lines = list(itertools.islice(csv.reader(f, delimiter=sep), 50))
+    rows = [r for r in lines[1:] if r]
+    return bool(rows) and ROW_NAME not in lines[0] and all(
+        len(r) == len(lines[0]) + 1 for r in rows) and any(r[-1].strip() for r in rows)
+
+
 def _read_csv(path: Path) -> tuple[pd.DataFrame, list[str], list[tuple[str, str]], list[str]]:
     notes, encoding = [], "utf-8-sig"
     try:
@@ -120,10 +135,15 @@ def _read_csv(path: Path) -> tuple[pd.DataFrame, list[str], list[tuple[str, str]
         with path.open(encoding=encoding, newline="") as f:
             header = f.readline()
     sep = "\t" if path.suffix.lower() in {".tsv", ".tab"} else _delimiter(header)
+    named = _has_row_names(path, sep, encoding)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        df = pd.read_csv(path, sep=sep, encoding=encoding, low_memory=False, index_col=False,
-                         on_bad_lines="warn")
+        df = pd.read_csv(path, sep=sep, encoding=encoding, low_memory=False,
+                         index_col=None if named else False, on_bad_lines="warn")
+    if named:
+        df = df.rename_axis(ROW_NAME).reset_index()
+        notes.append(f"{path.name}: rows have one more value than the header has names, as R "
+                     f"writes them; read the first value as {ROW_NAME}")
     skipped = [ln for w in caught if issubclass(w.category, pd.errors.ParserWarning)
                for ln in str(w.message).splitlines() if ln.startswith("Skipping line")]
     names = pd.read_csv(path, sep=sep, encoding=encoding, header=None, nrows=1,
@@ -309,12 +329,23 @@ def _guess_key(t: Table) -> list[str]:
     for name, c in t.columns.items():
         if is_id_name(name) and t.n and c.distinct >= 0.95 * t.n:
             return [name]
+    for name, c in t.columns.items():
+        if is_row_number(c):
+            return [name]
     # A code such as a tail number or an airport's letters: text, unique in every row.
     for name, c in t.columns.items():
         if t.n >= 10 and c.kind in {"category", "text"} and c.distinct == t.n \
                 and c.raw.str.len().max() <= 20 and not c.raw.str.contains(" ").any():
             return [name]
     return []
+
+
+def is_row_number(c: Column) -> bool:
+    """Whole numbers going up by one from each row to the next."""
+    if c.kind != "numeric" or not c.whole or c.missing or c.distinct != len(c.values) \
+            or c.distinct < 10:
+        return False
+    return bool((np.diff(c.values.to_numpy(dtype=float)) == 1).all())
 
 
 def _guess_time(t: Table) -> str | None:

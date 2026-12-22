@@ -57,6 +57,9 @@ def shops(tmp_path_factory) -> dict[str, dict]:
     make.messy(root / "messy", TODAY)
     (root / "none.toml").write_text("")
     out = {k: audit(root / k) for k in ("clean", "messy")}
+    out["wrong"] = make.factory_messy(root / "factory_messy", TODAY)["mislabeled"]
+    make.factory_clean(root / "factory_clean", TODAY)
+    out |= {k: audit(root / k) for k in ("factory_messy", "factory_clean")}
     out |= {f"{k}-bare": runner.run(config.load(root / k, root / "none.toml"))
             for k in ("clean", "messy")}
     return out
@@ -72,32 +75,41 @@ def test_every_planted_problem_is_caught_where_it_was_planted(shops, audit_id):
     assert all(f["examples"] or f["rows"] is None for f in found(shops["messy"], audit_id))
 
 
+@pytest.mark.parametrize("audit_id", make.PLANTED_ML)
+def test_every_planted_learning_problem_is_caught(shops, audit_id):
+    where = {(f["table"].split(" / ")[0], f["column"])
+             for f in found(shops["factory_messy"], audit_id)}
+    assert make.PLANTED_ML[audit_id] in where
+
+
 @pytest.mark.parametrize("audit_id", make.PLANTED_DOCS)
 def test_missing_documentation_is_caught(shops, audit_id):
     assert shops["messy"]["audits"][audit_id]["score"] == 0
 
 
 def test_every_scored_audit_has_a_planted_problem():
-    assert set(REGISTRY) == {*make.PLANTED, *make.PLANTED_DOCS, "checked-against-reality"}
+    assert set(REGISTRY) == {*make.PLANTED, *make.PLANTED_ML, *make.PLANTED_DOCS,
+                              "checked-against-reality"}
 
 
-@pytest.mark.parametrize("which", ["clean", "clean-bare"])
+@pytest.mark.parametrize("which", ["clean", "clean-bare", "factory_clean"])
 def test_clean_data_has_no_findings(shops, which):
     bad = {k: a["displayValue"] or a["explanation"] for k, a in shops[which]["audits"].items()
            if a["scoreDisplayMode"] == "error" or (a["score"] is not None and a["score"] < 1)}
     assert not bad
 
 
-@pytest.mark.parametrize("seed", range(1, 9))
-def test_other_clean_draws_have_no_findings(tmp_path, seed):
-    make.clean(tmp_path / "shop", TODAY, seed=seed)
+@pytest.mark.parametrize("which", [make.clean, make.factory_clean])
+@pytest.mark.parametrize("seed", range(1, 7))
+def test_other_clean_draws_have_no_findings(tmp_path, which, seed):
+    which(tmp_path / "shop", TODAY, seed=seed)
     report = audit(tmp_path / "shop")
     assert not {k: a["displayValue"] for k, a in report["audits"].items()
                 if a["score"] is not None and a["score"] < 1}
 
 
 def test_a_guess_never_fails_a_dataset(shops):
-    for report in shops.values():
+    for report in (r for r in shops.values() if isinstance(r, dict)):
         for a in report["audits"].values():
             for f in a["findings"]:
                 assert f["score"] >= 0.5 or f["basis"] == MEASURED
@@ -423,3 +435,189 @@ def test_html_escapes_data(tmp_path):
     r = table(tmp_path, {"<script>x": ["</script><b>", "</SCRIPT><b>"] * 30, "n": range(60)})
     page = html.render(json.loads(json.dumps(r, default=str)))
     assert "<script>x" not in page.split('id="assay-report"')[0] and "</script><b>" not in page
+
+
+# ------------------------------------------------------------- learning from the data
+
+
+def rows(n: int = 1500, seed: int = 0, columns: int = 4) -> tuple[pd.DataFrame, np.random.Generator]:
+    rng = np.random.default_rng(seed)
+    return pd.DataFrame(rng.normal(size=(n, columns)), columns=list("abcdefgh")[:columns]), rng
+
+
+def note(report: dict, audit_id: str) -> str:
+    return " ".join(report["audits"][audit_id]["notes"])
+
+
+def test_the_rows_named_as_mislabeled_mostly_are(shops):
+    wrong, f = shops["wrong"], found(shops["factory_messy"], "likely-label-errors")[0]
+    named = [int(x.split(":")[0]) - 1 for x in f["examples"].split("row ")[1:]]
+    assert len(named) == 5 and wrong.iloc[named].sum() >= 4
+    assert 0.03 < f["share"] < 0.13  # 8% were planted
+
+
+def test_the_recheck_file_lists_every_doubtful_label(shops, tmp_path):
+    make.factory_messy(tmp_path / "f", TODAY)
+    main(["audit", str(tmp_path / "f"), "-q"])
+    path = tmp_path / "f" / ".assay" / "report-recheck.csv"
+    got = pd.read_csv(path)
+    f = found(shops["factory_messy"], "likely-label-errors")[0]
+    assert len(got) == f["rows"] and list(got["probe_gives_label"]) == sorted(got["probe_gives_label"])
+    assert shops["wrong"].iloc[got["row"] - 1].mean() > 0.8
+    make.factory_clean(tmp_path / "f", TODAY)
+    for other in ("quotes.csv", "scans.csv"):
+        (tmp_path / "f" / other).unlink()
+    main(["audit", str(tmp_path / "f"), "-q"])
+    assert not path.exists()
+
+
+def test_overlapping_classes_are_not_called_label_errors(tmp_path):
+    df, rng = rows(3000)
+    df["y"] = np.where(df["a"] + df["b"] + rng.logistic(0, 0.7, len(df)) > 0, "yes", "no")
+    r = table(tmp_path, df, '[tables.t]\nlabel = "y"')
+    assert not found(r, "likely-label-errors")
+    assert "no sign" in note(r, "likely-label-errors")
+
+
+def test_a_rare_event_nobody_can_predict_is_not_called_label_errors(tmp_path):
+    df, rng = rows(4000)
+    df["y"] = np.where(rng.random(len(df)) < 0.05, "yes", "no")
+    r = table(tmp_path, df, '[tables.t]\nlabel = "y"')
+    assert not found(r, "likely-label-errors")
+    assert found(r, "learnable")
+
+
+def test_number_labels_far_from_expected_are_listed(tmp_path):
+    df, rng = rows()
+    df["y"] = (3 * df["a"] + df["b"] + rng.normal(0, 0.1, len(df))).round(3)
+    df.loc[[7, 70], "y"] = [9.0, -9.0]  # both ordinary numbers, in the wrong rows
+    df.loc[7, ["a", "b"]] = -0.5
+    df.loc[70, ["a", "b"]] = 0.5
+    f = found(table(tmp_path, df, '[tables.t]\nlabel = "y"'), "likely-label-errors")
+    assert f[0]["rows"] == 2 and "row 8:" in f[0]["examples"]
+
+
+def test_a_leak_is_named_and_kept_out_of_the_probe_until_accepted(tmp_path):
+    df, rng = rows()
+    df["y"] = np.where(rng.random(len(df)) < 0.5, "yes", "no")
+    df["refund"] = np.where(df["y"] == "yes", 5.0, 0.0) + rng.normal(0, 0.5, len(df))
+    toml = '[tables.t]\nlabel = "y"\n'
+    r = table(tmp_path, df, toml)
+    assert [f["column"] for f in found(r, "one-column-answers")] == ["refund"]
+    assert "possible leaks: refund" in note(r, "learnable") and found(r, "learnable")
+    r = table(tmp_path, df, toml + '[[accept]]\naudit = "one-column-answers"\n'
+              'column = "refund"\nreason = "known at sale"\n')
+    assert not found(r, "one-column-answers") and not found(r, "learnable")
+
+
+def test_a_key_that_predicts_the_label_is_reported(tmp_path):
+    df, rng = rows()
+    df["y"] = np.where(rng.random(len(df)) < 0.5, "yes", "no")
+    df["id"] = rng.permutation(len(df)) + np.where(df["y"] == "yes", 5000, 0)
+    f = found(table(tmp_path, df, '[tables.t]\nlabel = "y"\nkey = ["id"]'), "label-order")
+    assert [x["column"] for x in f] == ["id"]
+
+
+def test_repeated_rows_share_a_fold(tmp_path):
+    """Pure noise repeated 4 times would look perfectly learnable if copies crossed folds."""
+    df, rng = rows(400)
+    df["y"] = np.where(rng.random(len(df)) < 0.5, "yes", "no")
+    r = table(tmp_path, pd.concat([df] * 4), '[tables.t]\nlabel = "y"')
+    assert found(r, "learnable")
+
+
+def test_rows_of_one_entity_share_a_fold(tmp_path):
+    rng = np.random.default_rng(1)
+    who = np.repeat(np.arange(100), 20)
+    df = pd.DataFrame({"person": who, "height": rng.normal(size=100)[who].round(6),
+                       "noise": rng.normal(size=2000),
+                       "y": np.where(rng.random(100) < 0.5, "yes", "no")[who]})
+    toml = '[tables.t]\nlabel = "y"\n'
+    assert not found(table(tmp_path, df, toml), "learnable")
+    assert found(table(tmp_path, df, toml + 'entity = ["person"]'), "learnable")
+
+
+def test_shift_that_no_single_column_shows_is_told_apart(tmp_path):
+    df, rng = rows(3000)
+    test = rng.random(len(df)) < 0.4
+    df.loc[test, "b"] = df.loc[test, "a"] + rng.normal(0, 0.1, test.sum())
+    df["fold"] = np.where(test, "test", "train")
+    r = table(tmp_path, df)
+    assert not found(r, "split-shift") and found(r, "split-told-apart")
+
+
+def test_almost_copies_across_the_split_are_found(tmp_path):
+    df, _ = rows(1000, columns=6)
+    df["fold"] = np.where(np.arange(1000) < 800, "train", "test")
+    df.loc[900:949, list("abcde")] = df.loc[0:49, list("abcde")].to_numpy()
+    f = found(table(tmp_path, df), "split-row-overlap")
+    assert [(x["rows"], x["basis"]) for x in f] == [(50, HEURISTIC)]
+
+
+def test_shift_is_found_across_two_files(tmp_path):
+    (tmp_path / "d").mkdir()
+    df, rng = rows(2000)
+    df["kind"] = rng.choice(["x", "y"], 2000)
+    df[:1200].to_csv(tmp_path / "d" / "train.csv", index=False)
+    late = df[1200:].assign(a=lambda d: d["a"] + 1, kind="z")
+    late.to_csv(tmp_path / "d" / "test.csv", index=False)
+    r = audit(tmp_path / "d")
+    assert {f["column"] for f in found(r, "split-shift")} == {"a", "kind"}
+    assert "kind" in {f["column"] for f in found(r, "split-unseen-values")}
+
+
+def test_a_new_month_is_not_drift_but_a_new_level_is(tmp_path):
+    df, _ = rows(2000)
+    df["at"] = pd.date_range("2025-01-01", periods=2000, freq="3h")
+    df["month"] = df["at"].dt.month
+    df["y"] = df["a"].round(2)
+    df.loc[1600:, "c"] += 2
+    r = table(tmp_path, df, '[tables.t]\nlabel = "y"\ntime_column = "at"')
+    assert [f["column"] for f in found(r, "drift-over-time")] == ["c"]
+
+
+def test_small_tables_are_not_probed(tmp_path):
+    df, _ = rows(150)
+    df["y"] = np.where(df["a"] > 0, "yes", "no")
+    r = table(tmp_path, df, '[tables.t]\nlabel = "y"')
+    a = r["audits"]["learnable"]
+    assert a["scoreDisplayMode"] == "informative" and "needs 200" in note(r, "learnable")
+
+
+def test_without_a_label_the_report_says_what_it_skipped(tmp_path):
+    r = table(tmp_path, rows(300)[0])
+    assert any("No label declared" in w for w in r["runWarnings"])
+
+
+def test_fix_first_is_ordered_and_says_what_to_do(shops):
+    from assay.advice import ADVICE
+
+    first = shops["factory_messy"]["fixFirst"]
+    assert first and all(x["fix"] and x["found"] for x in first)
+    assert shops["factory_clean"]["fixFirst"] == []
+    assert set(ADVICE) == {k for k in REGISTRY if not k.startswith("doc-")}
+    page = html.render(json.loads(json.dumps(shops["factory_messy"], default=str)))
+    assert "Fix first" in page and first[0]["fix"] in page.replace("&#x27;", "'")
+
+
+def test_no_examples_hides_values_in_the_learning_checks(tmp_path):
+    make.factory_messy(tmp_path / "f", TODAY)
+    r = audit(tmp_path / "f", examples=False)
+    text = json.dumps(r, default=str)
+    assert "Dogwood" not in text and "labeled 'yes'" not in text and "for 'C'" not in text
+
+
+# ------------------------------------------------------------------- files written by R
+
+
+def test_row_names_without_a_header_do_not_shift_the_columns(tmp_path):
+    (tmp_path / "t.csv").write_text('"x","y"\n' + "".join(f'"{i}",{i * 2},{i % 3}\n'
+                                                         for i in range(1, 40)))
+    r = audit(tmp_path / "t.csv")
+    assert r["tables"][0]["columns"] == 3 and r["tables"][0]["key"] == "row_name (guessed)"
+    assert any("R writes them" in w for w in r["runWarnings"])
+
+
+def test_a_trailing_separator_is_not_a_row_name(tmp_path):
+    (tmp_path / "t.csv").write_text("x,y\n" + "".join(f"{i * 7 % 31},{i % 3},\n" for i in range(40)))
+    assert audit(tmp_path / "t.csv")["tables"][0]["columns"] == 2

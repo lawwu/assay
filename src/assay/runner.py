@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from assay import __version__, budget
+from assay.advice import ADVICE, fix_first
 from assay.audits import REGISTRY
 from assay.categories import CATEGORIES
 from assay.config import Settings
@@ -44,6 +45,9 @@ def run(settings: Settings, log: Callable[[str], None] = lambda msg: None) -> di
     tables: Tables = timed("read", lambda: TablesGatherer().gather(settings, {}))
     artifacts: dict[str, Any] = {"tables": tables}
     warnings = list(tables.warnings)
+    if not any(t.config.label for t in tables):
+        warnings.append("No label declared, so most of the machine learning checks could not run. "
+                        "Name the column a model would predict with --label or in assay.toml.")
     steps: dict[str, Callable[[], Any]] = {
         "docs": lambda: DocsGatherer().gather(settings, artifacts),
         **{name: (lambda fn=fn: fn(tables, settings)) for name, fn in MEASURES.items()}}
@@ -61,7 +65,7 @@ def run(settings: Settings, log: Callable[[str], None] = lambda msg: None) -> di
         failed = p.score is not None and p.score < 1
         audits[aid] = {
             "id": aid, "title": audit.failure_title if failed else audit.title,
-            "description": audit.description, "score": p.score, "scoreDisplayMode": p.mode,
+            "description": audit.description, "fix": ADVICE.get(aid, ""), "score": p.score, "scoreDisplayMode": p.mode,
             "displayValue": p.display, "basis": p.basis, "findings": p.items,
             "accepted": p.accepted, "notes": p.notes, "explanation": p.explanation,
             "tolerance": settings.tolerances[audit.tolerance] if audit.tolerance else None,
@@ -69,7 +73,9 @@ def run(settings: Settings, log: Callable[[str], None] = lambda msg: None) -> di
     categories = {c["id"]: {**c, "score": category_score(c, audits)} for c in CATEGORIES}
 
     open_findings = [f for a in audits.values() for f in a["findings"] if f["score"] < 1]
-    scored = {k: c["score"] for k, c in categories.items() if c["score"] is not None}
+    # Missing paperwork is easy to fix and would otherwise hide what the data itself lacks.
+    scored = {k: c["score"] for k, c in categories.items()
+              if c["score"] is not None and k != "documentation"}
     low = min(scored.values(), default=None)
     report: dict[str, Any] = {
         "assayVersion": __version__,
@@ -81,6 +87,8 @@ def run(settings: Settings, log: Callable[[str], None] = lambda msg: None) -> di
             "measured": sum(f["basis"] == "measured" for f in open_findings),
             "heuristic": sum(f["basis"] == "heuristic" for f in open_findings),
         },
+        "recheck": getattr(artifacts["label_errors"], "recheck", []),
+        "fixFirst": fix_first(audits, CATEGORIES),
         "tables": [_describe(t, tables) for t in tables],
         "categories": categories,
         "audits": audits,

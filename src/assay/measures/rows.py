@@ -7,7 +7,7 @@ import pandas as pd
 
 from assay.config import Settings
 from assay.gatherers.base import HEURISTIC, MEASURED, Finding, Findings
-from assay.gatherers.tables import Table, Tables, is_id_name
+from assay.gatherers.tables import Table, Tables, is_id_name, is_row_number
 from assay.measures.base import measure, show
 from assay.measures.columns import copies_of_label, is_class
 from assay.measures.hashing import chance_pairs, column_hash, row_hash, weight
@@ -111,14 +111,16 @@ def near_duplicates(tables: Tables, s: Settings) -> Findings:
 
 
 def feature_columns(t: Table, s: Settings) -> list[str]:
-    """The columns a model would learn from: not the label, split, time, key or other ids.
+    """The columns a model would learn from: not the label, split, time, key, other ids or a row
+    number.
     A copy of the label is left out too, or it would make every label conflict look like two
     different rows."""
     c = t.config
     skip = {c.label, c.split, t.time_column, *t.key, *c.entity,
             *(name for name, _, _ in copies_of_label(t, s))}
     return [n for n, col in t.columns.items()
-            if n not in skip and col.kind != "empty" and not is_id_name(n)]
+            if n not in skip and col.kind != "empty" and not is_id_name(n)
+            and not is_row_number(col)]
 
 
 @measure("label_conflicts")

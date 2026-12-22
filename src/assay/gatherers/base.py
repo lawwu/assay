@@ -42,6 +42,8 @@ class Findings:
     checked: int = 0
     items: list[Finding] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    recheck: list[dict[str, Any]] = field(default_factory=list)  # rows for a person to look at
+    summary: str = ""  # what to say when nothing is wrong
 
 
 class Gatherer:

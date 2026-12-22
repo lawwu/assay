@@ -81,20 +81,27 @@ color:var(--text-secondary);border-radius:6px;padding:2px 8px;cursor:pointer}
 .chip.measured{border-color:var(--text-primary);color:var(--text-primary)}
 .chip.heuristic{border-style:dashed}
 td.ev{color:var(--text-secondary);overflow-wrap:anywhere;min-width:220px}
-.within td{opacity:.6}
+.within td{opacity:.6}.scroll td:nth-child(2){min-width:180px}
+.first ol{margin:8px 0 0;padding-left:22px}.first li{margin:0 0 10px}.first a{color:inherit}
 """
 
 JS = """
 document.querySelector('.toggle').addEventListener('click',()=>{const r=document.documentElement;
 const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
 r.dataset.theme=dark?'light':'dark'});
+const open=()=>{const d=location.hash&&document.getElementById(location.hash.slice(1));
+if(d&&d.tagName==='DETAILS'){d.open=true;d.scrollIntoView()}};
+addEventListener('hashchange',open);open();
 """
 
 BUCKETS = ["Errors", "Needs attention", "Needs a person", "Passed", "For information",
            "Not applicable"]
-SOURCES = """<p>The first six categories are the <a
+SOURCES = """<p>Leakage follows <a href="https://doi.org/10.1016/j.patter.2023.100804">Kapoor and
+Narayanan (2023)</a>, and the rows to recheck come from <a
+href="https://arxiv.org/abs/1911.00068">confident learning</a> (Northcutt et al., 2021). The six
+data quality dimensions are the <a
 href="https://www.gov.uk/government/publications/the-government-data-quality-framework">UK
-Government Data Quality Framework</a>'s dimensions, as defined by DAMA UK. Documentation follows <a
+Government Data Quality Framework</a>'s, as defined by DAMA UK. Documentation follows <a
 href="https://arxiv.org/abs/1803.09010">Datasheets for Datasets</a> and <a
 href="https://docs.mlcommons.org/croissant/docs/croissant-spec.html">Croissant</a>. The checks,
 thresholds and weights are assay's own.</p>"""
@@ -171,6 +178,8 @@ def _audit(a: dict[str, Any], weight: int) -> str:
     accepted = "".join(
         f'<p class="muted">Accepted: {escape(f["table"])}.{escape(f["column"])}, '
         f'{escape(f["what"])}. Reason: {escape(f["reason"])}</p>' for f in a["accepted"])
+    fix = f'<p><b>What to do:</b> {escape(a["fix"])}</p>' \
+        if a["fix"] and a["score"] is not None and a["score"] < 1 else ""
     return (f'<details class="audit" id="{escape(a["id"])}"><summary>'
             f'<span class="ico {cls}" aria-label="{escape(word)}">{ico}</span>'
             f'<span><span class="t">{escape(a["title"])}</span>'
@@ -178,7 +187,7 @@ def _audit(a: dict[str, Any], weight: int) -> str:
             f'<span>{_chip(a["basis"])} <span class="st {cls}">{word}{score}</span></span></summary>'
             f'<div class="body"><p>{escape(a["description"])}'
             f'<span class="muted">{how} Weight {weight}. <code>{escape(a["id"])}</code></span></p>'
-            f"{_findings(a)}{extra}{accepted}</div></details>")
+            f"{_findings(a)}{fix}{extra}{accepted}</div></details>")
 
 
 def _bucket(a: dict[str, Any]) -> int:
@@ -213,6 +222,15 @@ def _meter(cat: dict[str, Any]) -> str:
             f'<span class="st {cls}">{ico} {word}</span></a>')
 
 
+def _first(items: list[dict[str, Any]]) -> str:
+    if not items:
+        return ""
+    rows = "".join(f'<li><a href="#{escape(i["id"])}"><b>{escape(i["title"])}</b></a> '
+                   f'{_chip(i["basis"])}<br>{escape(i["found"])}<br>'
+                   f'<span class="muted">{escape(i["fix"])}</span></li>' for i in items)
+    return f'<div class="box first"><b>Fix first</b><ol>{rows}</ol></div>'
+
+
 def _budget(b: dict[str, Any] | None) -> str:
     if not b:
         return ""
@@ -239,8 +257,9 @@ def render(report: dict[str, Any]) -> str:
             + "</tr>" for t in report["tables"]]
     meters = "".join(
         f"<h3>{title}</h3>" + "".join(_meter(c) for c in cats.values() if c["part"] == part)
-        for part, title in [("dimensions", "Data quality dimensions (DAMA UK)"),
-                            ("added", "Added by assay")])
+        for part, title in [("learning", "Fit for machine learning"),
+                            ("dimensions", "Data quality dimensions (DAMA UK)"),
+                            ("use", "Use by others")])
     warnings = "".join(f'<div class="warn">■ {escape(w)}</div>' for w in report["runWarnings"])
     data = json.dumps(report).replace("</", "<\\/")
     name = escape(report["target"])
@@ -262,7 +281,7 @@ def render(report: dict[str, Any]) -> str:
 a fact, that it is a problem is a guess, so it never scores below 50. There is no overall score:
 the published framework gives no way to add dimensions up.</p></div>
 <div class="meters">{meters}</div></section>
-{_budget(report["budget"])}{warnings}
+{warnings}{_first(report["fixFirst"])}{_budget(report["budget"])}
 <div class="box"><b>What assay took this to be</b>
 {_table(["Table", "Rows", "Columns", "Key", "Time", "Label", "Split"], rows)}
 <p class="muted" style="font-size:13px">Fix a wrong guess in assay.toml; the checks rest on these.

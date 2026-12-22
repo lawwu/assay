@@ -121,12 +121,14 @@ def from_findings(audit_id: str, found: Findings | GatherError, s: Settings,
         top = failing[0]
         where = ".".join(x for x in (top["table"], top["column"]) if x)
         display = f"{where}: {top['what']}"
-        if tol and top["share"] < 1:
+        if tol and top["share"] < 1 and "%" not in top["what"] and "points" not in top["what"]:
             display += f", {percent(top['share'])}"
         if len(failing) > 1:
             display += f" (and {len(failing) - 1} more)"
     elif items:
         display = "within tolerance"
+    else:
+        display = found.summary
     bases = {i["basis"] for i in failing}
     basis = "mixed" if len(bases) > 1 else bases.pop() if bases else None
     return Product(score, "numeric", display, basis, items, accepted, found.notes)
@@ -205,32 +207,39 @@ check("outliers", "No values standing alone", "Values standing alone, far from t
       "More than 3 interquartile ranges outside the middle half, and at least 3 times as far from "
       "the median as the next value in. A long unbroken tail does not count.",
       tolerance="outliers", nothing="no number column with enough different values")
-# ------------------------------------------------------------------ learning from it
+# ------------------------------------------------------------------------- labels
+check("missing-labels", "Every row has a label", "Rows without a label",
+      "Rows a model cannot learn from. Ask why they are missing: if only easy or old cases were "
+      "labeled, the rest are not like them.", tolerance="missing_labels", nothing=NO_LABEL)
 check("label-conflicts", "Identical features have one answer",
       "Identical features with different answers",
       "Rows alike in every feature but labeled differently. That they conflict is a fact; "
       "whether the label is wrong or a feature is missing takes a person.",
       tolerance="label_conflicts", nothing=NO_LABEL)
-check("label-copies", "No column gives the label away", "Columns that give the label away",
+check("likely-label-errors", "No sign of random label errors", "Labels that look wrong",
+      "A small model (the probe) predicts each row's label without having seen the row. Labels "
+      "wrong at random show up as disagreement that does not fade on the rows the probe is surest "
+      "of. An outcome that is partly luck looks the same. For a number label: answers standing "
+      "far from the prediction.", tolerance="label_errors", measure="label_errors",
+      nothing=NO_LABEL)
+# -------------------------------------------------------------------------- leakage
+check("label-copies", "No column copies the label", "Columns that copy the label",
       "A feature identical to the label, one-to-one with it, or correlated above 0.995, or number "
-      "columns that add up to it. plumb's "
-      "single-feature test is stronger; use it once you have a model.", nothing=NO_LABEL)
-check("class-balance", "Classes are large enough", "Small classes",
-      "Classes with fewer than 30 rows, or a smallest class under a fifth of an even share.",
-      measure="balance", nothing=NO_LABEL)
-check("thin-groups", "Groups are large enough", "Groups with too few rows",
-      "Groups with fewer than 30 rows are too small to judge anything about. Declare groups to "
-      "pick which columns matter; with only a label, columns with 2 to 12 categories are used.",
-      nothing="no groups or label declared")
-check("redundant-columns", "No two columns carry one fact", "Columns that repeat another column",
-      "Identical columns, one-to-one pairs (a code and its name) and correlations above 0.995.",
-      measure="redundant")
-check("constant-columns", "Every column varies", "Columns that hardly vary",
-      "One value in every row, or in at least 99.9% of them.", measure="constant")
+      "columns that add up to it.", nothing=NO_LABEL)
+check("one-column-answers", "No column nearly settles the label alone",
+      "Columns that nearly settle the label alone",
+      "Columns that by themselves explain 90% of the label, or half of it just by being filled in "
+      "or empty. Some are honest; ask of each whether it is known when the prediction is made.",
+      measure="giveaways", nothing=NO_LABEL)
+check("label-order", "File order says nothing about the label",
+      "The label can be read from the row's place or key",
+      "In a file sorted by label, an unshuffled split gets different classes on each side, and "
+      "a key left in as a feature leaks the answer. Skipped for tables in time order.",
+      nothing=NO_LABEL)
 check("split-row-overlap", "No held-out row repeats a training row",
       "Held-out rows that repeat training rows",
-      "Held-out rows whose features all appear together in train.", tolerance="overlap",
-      measure="split_rows", nothing=NO_SPLIT)
+      "Held-out rows whose features all appear together in train, or all but one do.",
+      tolerance="overlap", measure="split_rows", nothing=NO_SPLIT)
 check("split-entity-overlap", "Each entity is on one side of the split",
       "The same entity on both sides of the split",
       "The same customer, patient or device in train and held-out data lets a model recognize "
@@ -241,6 +250,57 @@ check("split-time-order", "Held-out rows come after train", "Held-out rows from 
       "Matters when the model will predict the future; a random split can be right otherwise.",
       tolerance="time_order", measure="split_time",
       nothing="no split with a time column on both sides")
+# ------------------------------------------------------------------------- coverage
+check("split-shift", "Held-out rows look like train, column by column",
+      "Columns spread differently in held-out rows",
+      "For numbers, the largest gap between the two running shares (Kolmogorov-Smirnov); for "
+      "categories, the share of rows that would have to move. The label counts as a column. After "
+      "a split by time some shift is normal: it is what the model will face.",
+      tolerance="shift", nothing=NO_SPLIT)
+check("split-told-apart", "Held-out rows cannot be told from train",
+      "Held-out rows can be told from train",
+      "A probe tries to say which side each row is from. It sees shifts in combinations of columns "
+      "that no single column shows.", tolerance="told_apart",
+      nothing="no split with 200 rows on both sides")
+check("split-unseen-values", "Train covers the values in held-out rows",
+      "Held-out values that train never covers",
+      "Categories train never has, and numbers outside its range. A model can only guess there.",
+      tolerance="unseen", measure="split_unseen", nothing=NO_SPLIT)
+check("drift-over-time", "The newest rows look like the older ones",
+      "The newest rows look different",
+      "The newest fifth against everything before it. A season can cause this as well as a real "
+      "change; either way a model trained on the past meets it.", tolerance="shift",
+      measure="drift", nothing="no labeled table with a time column and 500 rows")
+check("class-balance", "Classes are large enough", "Small classes",
+      "Classes with fewer than 30 rows, or a smallest class under a fifth of an even share.",
+      measure="balance", nothing=NO_LABEL)
+check("thin-groups", "Groups are large enough", "Groups with too few rows",
+      "Groups with fewer than 30 rows are too small to judge anything about. Declare groups to "
+      "pick which columns matter; with only a label, columns with 2 to 12 categories are used.",
+      nothing="no groups or label declared")
+# --------------------------------------------------------------------------- signal
+check("learnable", "The columns say something about the label",
+      "Nothing here predicts the label",
+      "Whether a small model beats guessing, judged on rows it did not see. A better model may "
+      "find what this one missed, and this one cannot read free text.", measure="signal",
+      nothing=NO_LABEL)
+check("enough-rows", "More rows would add little", "More rows would still help",
+      "How much more of the label the probe explains when its training rows double.",
+      tolerance="enough_rows", nothing=NO_LABEL)
+check("test-size", "The held-out set is big enough to trust",
+      "A held-out set too small to trust",
+      "How far off a score could be by luck (95%), for recall on the rarest class or for a number's "
+      "error. Rows that are not independent make it worse than this.", tolerance="test_margin",
+      nothing="no split with a label")
+check("weak-groups", "The label is as predictable in every group",
+      "Groups where the label is much harder to predict",
+      "Groups of 100 or more rows where the columns explain under half as much as they do "
+      "overall. Often a group whose data was collected differently.", nothing=NO_LABEL)
+check("redundant-columns", "No two columns carry one fact", "Columns that repeat another column",
+      "Identical columns, one-to-one pairs (a code and its name) and correlations above 0.995.",
+      measure="redundant")
+check("constant-columns", "Every column varies", "Columns that hardly vary",
+      "One value in every row, or in at least 99.9% of them.", measure="constant")
 
 
 # ---------------------------------------------------------------------- accuracy

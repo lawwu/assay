@@ -1,15 +1,17 @@
 # assay
 
-A [Lighthouse](https://github.com/GoogleChrome/lighthouse)-style auditor for datasets. Point it at
-a CSV, a Parquet file or a folder of tables and it writes an HTML, JSON and Markdown report, with
-an exit status for CI. It needs no model and no setup.
+A [Lighthouse](https://github.com/GoogleChrome/lighthouse)-style auditor for datasets you mean to
+train a model on. Point it at a CSV, a Parquet file or a folder of tables, name the label, and it
+writes an HTML, JSON and Markdown report that starts with what to fix first, with an exit status
+for CI. You need no model: where a question can only be answered by trying to learn from the data,
+assay fits a small one itself.
 
 An assay tests a metal for purity. This does the same for data.
 
 ```bash
 uv sync
-uv run assay audit data.csv                          # writes .assay/ beside the data
-uv run assay audit data.csv --label churned --split fold --entity customer_id
+uv run assay audit data.csv --label churned           # writes .assay/ beside the data
+uv run assay audit data.csv --label churned --split fold --entity customer_id --time signed_up
 uv run assay audit warehouse/                        # a folder of tables, checked together
 uv run assay audit warehouse/ --budget budget.toml   # exits 1 if the budget fails
 uv run assay checks                                  # list every check
@@ -19,13 +21,57 @@ uv run assay init warehouse/                         # starter assay.toml
 `--no-examples` keeps data values out of the report. Columns that look like personal data are
 always hidden.
 
+## What it asks about training data
+
+| Category | Question | Checks |
+| --- | --- | --- |
+| Labels | Can the answers be trusted? | missing labels, identical rows with different answers, labels that look wrong |
+| Leakage | Would a good score be honest? | columns that copy the label or nearly settle it alone (or by being filled in), a file sorted by label, the same or almost the same row, or the same entity, on both sides of a split, held-out rows older than train |
+| Coverage | Does training data look like what the model will meet? | columns and label spread differently in held-out rows, a model that can tell the two apart, values train never has, drift in the newest fifth, small classes, thin groups |
+| Signal | Is there something to learn, and enough rows? | whether anything predicts the label, whether more rows would help, whether the held-out set is big enough to trust, groups the columns say little about, redundant and constant columns |
+
+Without a label most of these cannot run, and the report says so.
+
+**The probe.** Several checks rest on one small model: 200 extremely randomized trees, 5-fold
+cross-validated on up to 20,000 rows. Identical rows, and rows of one declared entity, always share
+a fold. Suspected leaks are left out of it, and named; accept a column under `one-column-answers`
+to put it back. It is a measuring instrument, not a baseline to beat.
+
+**How it judges labels.** With classes that overlap, a model's disagreement with the labels fades on
+the rows it is surest of. With labels wrong at random it does not. assay compares the two surest
+fifths of rows, estimates where the disagreement levels off, and reports only when that is
+clearly above zero. The rows to recheck come from [confident
+learning](https://arxiv.org/abs/1911.00068) (Northcutt et al., 2021), the method behind cleanlab,
+cut to those given under 10% by the probe. Plain confident learning flagged about 15% of rows in
+data with honest, overlapping classes. Measured on labels flipped on purpose
+(`examples/label_noise.py`, 5 draws each):
+
+| Data | False alarms at 0% wrong | Caught at 3% | Caught at 10% | Rows named that were wrong, at 10% |
+| --- | --- | --- | --- | --- |
+| Clear classes | 0 of 5 | 3 of 5 | 5 of 5 | 100% |
+| Overlapping classes | 0 of 5 | 0 of 5 | 5 of 5 | 81% |
+| Handwritten digits (real) | 0 of 5 | 1 of 5 | 4 of 5 | 100% |
+| Rare event | 0 of 5 | 2 of 5 | 0 of 5 | 95% |
+| No signal | 0 of 5 | 0 of 5 | 0 of 5 | 68% |
+
+The full list goes to `*-recheck.csv` beside the report, most doubtful first.
+
+So silence is not proof: few wrong labels in a small table go unseen. And an outcome that is
+partly luck looks just like wrong labels, because in the data it is the same thing.
+
+Leakage follows the parts of [Kapoor and Narayanan's
+taxonomy](https://doi.org/10.1016/j.patter.2023.100804) (2023) that data can show: duplicates across
+the split (their L1.4), features that are not legitimate (L2), time (L3.1), rows that are not independent
+(L3.2) and an unrepresentative test set (L3.3). Steps fitted before the split (L1.2, L1.3) happen in code,
+which `plumb` reads.
+
 ## How it scores
 
-**The backbone is the six data quality dimensions defined by DAMA UK**, as published in the [UK
+**Beside those four, the backbone is the six data quality dimensions defined by DAMA UK**, as published in the [UK
 Government Data Quality
 Framework](https://www.gov.uk/government/publications/the-government-data-quality-framework/the-government-data-quality-framework)
 (2020, Open Government Licence). They are free to read, widely used and about records rather than
-models. assay adds two categories: **Fit for learning**, and **Documentation**, which follows
+models. assay also scores **Documentation**, which follows
 [Datasheets for Datasets](https://arxiv.org/abs/1803.09010) (Gebru et al.) and the properties
 [Croissant](https://docs.mlcommons.org/croissant/docs/croissant-spec.html) requires.
 
@@ -37,12 +83,12 @@ models. assay adds two categories: **Fit for learning**, and **Documentation**, 
 | Timeliness | Is it recent enough? | freshness, dates in the future |
 | Validity | Are values possible? | impossible values, lines and headers that do not read, values standing alone |
 | Accuracy | Does it match reality? | **not scored** until a person checks a sample |
-| *Fit for learning* | Would a model learn the right thing? | contradictory labels, columns that give the label away, rows or entities on both sides of a split, time order, small classes, thin groups, redundant and constant columns |
-| *Documentation* | Can someone new use it properly? | description, owner, license, source, version, data dictionary, personal data columns |
+| Documentation | Can someone new use it properly? | description, owner, license, source, version, data dictionary, personal data columns |
 
 What is published and what is not: the six dimensions are DAMA UK's. **The checks, thresholds and
 weights are assay's own judgement.** The framework gives no way to add dimensions up, so assay
-gives no overall score; it names the weakest category instead.
+gives no overall score. It names the weakest category (documentation aside) and lists what to fix
+first, with labels and leakage ahead of the rest.
 
 **Measured or heuristic.** Every finding says which it is.
 
@@ -102,13 +148,13 @@ Read in December 2026 from each project's own pages.
 | [Great Expectations](https://github.com/great-expectations/great_expectations), [Soda](https://github.com/sodadata/soda-core), [Pandera](https://github.com/unionai-oss/pandera) | Test data against rules you write | You must know the rules first. Use one in production once assay has shown you which rules matter |
 | [Deequ](https://github.com/awslabs/deequ) | The same on Spark, and can suggest rules | Needs Spark; pass or fail per rule, no report card |
 | [ydata-profiling](https://github.com/ydataai/ydata-profiling) (now fg-data-profiling) | Profiles every column, with alerts | Best for exploring. No score, no CI gate. assay draws no charts; use this for them |
-| [cleanlab](https://github.com/cleanlab/cleanlab) | Finds likely label errors, outliers and near duplicates | Mostly needs a model's predictions or embeddings. Much stronger than assay on wrong labels: use it next |
+| [cleanlab](https://github.com/cleanlab/cleanlab) | Finds likely label errors, outliers and near duplicates | Mostly needs a model's predictions or embeddings. With a good model of your own, it will find more wrong labels than assay's small probe: use it next |
 | [Deepchecks](https://github.com/deepchecks/deepchecks) | Checks for data and models | AGPL; suites and conditions rather than a rubric |
 | [AIDRIN](https://github.com/idtlab/AIDRIN) | "AI data readiness" metrics, including privacy and FAIR | The closest in spirit. Reports metrics; its docs describe no overall score or quality gate |
 
 assay reuses the *formats* rather than the packages: it reads Croissant, Frictionless
 `datapackage.json`, UCI `.names` files and CSV data dictionaries. The design, and parts of the report and
-budget code, come from `plumb`. Dependencies are numpy, pandas and pyarrow. For BigQuery metadata
+budget code, come from `plumb`. Dependencies are numpy, pandas, pyarrow and scikit-learn. For BigQuery metadata
 use `sounding`; assay reads files.
 
 ISO/IEC 5259-2:2024 (data quality measures for machine learning) would suit the second half of the
@@ -117,33 +163,23 @@ follow it.
 
 ## Tried on real data
 
-Tuned on the first two, which were used to remove false alarms. Bike Sharing was run afterwards.
+All public, none of it personal, health or financial. The first three were used to remove false
+alarms; Occupancy and Covertype to fix bugs.
 
-**[nycflights13](https://github.com/hadley/nycflights13)** (5 tables, 336,776 flights, about 3
-seconds, no config). 11 findings outside documentation. The key facts were confirmed with plain
-pandas.
+| Data | What it found | False alarms and misses |
+| --- | --- | --- |
+| [Occupancy Detection](https://archive.ics.uci.edu/dataset/357/occupancy+detection) (train and test files) | `Light` alone explains 90% of the label. CO2 runs far higher in test (median 639 against 454), and 5.8% of test rows are warmer than any training row | The first run read these files wrongly: R leaves the row names out of the header, and every column was shifted by one. Fixed, and the report now says so |
+| [Covertype](https://archive.ics.uci.edu/dataset/31/covertype) (581,012 rows, its documented split) | The training part has balanced classes and the test part does not: class 2 is 14% of one and 49% of the other. A probe picks the test row 78% of the time | "The row's place explains 16% of the label" is true, but only matters if you split without shuffling |
+| [Bike Sharing](https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset) (`--label cnt`) | `casual + registered` is exactly the label; `registered` alone explains 95%. Without them the rest still explain 92%. With 10 wrong counts planted, it listed those 10 rows and no others | Says nothing about humidity readings of 0 |
+| [nycflights13](https://github.com/hadley/nycflights13) flights (label: over 15 minutes late) | `arr_delay` is the label in disguise. The rest explain 63% | `dep_delay` (49%) is a leak if you predict before departure. assay lists it but cannot know |
+| [Wine Quality](https://archive.ics.uci.edu/dataset/186/wine+quality) (`--label quality`) | 15.0% of red rows and 19.1% of white rows repeat an earlier row; two classes in each have under 30 rows | White wine was first said to have 17% wrong labels. The scores are tasters' opinions and the probe is weak there, so it now stays silent. Red sits near that edge |
 
-- *Real errors, 5 findings:* a wind speed of 1,048 mph; two airports missing the minus sign on their
-  longitude and one with latitude and longitude swapped; 15.0% of flights with a tail number that
-  is not in `planes`; St. Augustine listed twice, and JFK listed again under its old name,
-  Idlewild; `FALCON XP` and `FALCON-XP`.
-- *True but harmless, 6 findings:* `year` is always 2013, `wind_gust` is mostly empty, and so on.
-- *False alarms, inside those findings:* Eareckson, in the Aleutians, really is at 174° east. Some
-  airfields really do share a location, such as Albuquerque and Kirtland Air Force Base.
-- *Missed without config:* 2.3% of flights go to 4 airports not in `airports`. The columns are
-  called `dest` and `faa`, so the link must be declared.
-
-**[Wine Quality](https://archive.ics.uci.edu/dataset/186/wine+quality)** (red and white, `--label
-quality`). 240 of 1,599 red rows (15.0%) and 937 of 4,898 white rows (19.1%) repeat an earlier row,
-which matters for any random split. The dataset page does not mention it. Two classes in each file have
-under 30 rows. The almost-repeated rows it lists (0.5% to 0.8%) may be real separate wines.
-
-**[Bike Sharing](https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset)** (hourly, `--label
-cnt`). No false alarms, but the first run *missed* that `casual + registered` is exactly the label.
-assay now checks for that. It still says nothing about humidity readings of 0.
-
-What that run changed: aircraft of one model share a maker, seats and engines, so 86% of `planes`
-was first called almost-repeated. The chance estimate now allows for columns that move together.
+As a folder of five tables with no config, nycflights13 also showed a wind speed of 1,048 mph, two
+airports missing the minus sign on their longitude and one with latitude and longitude swapped,
+15.0% of flights with a tail number not in `planes`, and airports listed twice. All were confirmed with
+plain pandas. It also called one real airport misplaced (Eareckson, at 174° east), and missed
+flights to 4 airports not in `airports`, because the columns are called `dest` and `faa` and that link
+must be declared.
 
 ## Limits
 
@@ -153,8 +189,15 @@ was first called almost-repeated. The chance estimate now allows for columns tha
   not be automated, because the point is the thinking. assay only notices when nobody has.
 - **Names drive the guesses.** Keys, references, ranges and personal data are matched on English
   column names. A column called `x7` gets no range check.
-- **Label conflicts are not label errors.** Rows can match because a feature is missing. A label
-  wrong in a consistent way is invisible here; use cleanlab.
+- **Consistent label errors are invisible.** If one kind of row is always mislabeled, a model learns
+  the mistake. Label conflicts and doubtful labels need a person to say which side is wrong.
+- **A leak is a question of time.** assay can say a column nearly settles the label; only you know
+  whether it is known when the prediction is made. Weaker leaks are listed in the notes, not flagged.
+- **The probe reads numbers, dates and categories**, not free text, images or long lists of
+  classes (over 50). It needs 200 labeled rows. If it finds no signal, a better model still might.
+- **Rows close together in time are not independent.** Without a declared entity, the probe can look
+  better on sensor logs than a real forecast would.
+- **Shift is not always harm.** A split by time should show some. Seasons look like drift.
 - **The chance estimate looks at pairs of columns.** Where three or more columns move together, honest
   rows can still look like repeats.
 - **Almost-repeated means one column differs**, or only case, spaces and the 5th digit do. A row with
@@ -165,7 +208,8 @@ was first called almost-repeated. The chance estimate now allows for columns tha
 - **Tables must fit in memory.** Text, images and nested data are not examined.
 - Row numbers count from 1 after the header, and after any lines that could not be read.
 
-**Speed.** 1 million rows by 20 columns takes 10 to 13 seconds on a laptop (`examples/bench.py`).
+**Speed.** 1 million rows by 20 columns takes about 25 seconds on a busy laptop
+(`examples/bench.py`), and Covertype (581,012 by 56) about 30.
 Counts such as missing values, repeats, keys, ranges and references use every row. Samples are used for
 correlations (100,000 rows, and the report says so), for guessing a column's type, for the sum-of-columns
 label check and for the chance estimate (20,000 rows).
@@ -173,19 +217,21 @@ label check and for the chance estimate (20,000 rows).
 ## Examples and development
 
 ```bash
-uv run python examples/make_examples.py    # writes shop_clean and shop_messy
+uv run python examples/make_examples.py    # writes the four example folders
+uv run assay audit examples/factory_messy  # learning problems: wrong labels, leaks, shift
+uv run assay audit examples/shop_messy     # record problems; the budget fails, exit status 1
 uv run assay audit examples/shop_clean     # no findings, budget passes
-uv run assay audit examples/shop_messy     # every check fires, exit status 1
+uv run python examples/label_noise.py      # the label-error study above
 uv run pytest && uv run ruff check && uv run ty check
 ```
 
-`shop_messy` has a problem planted for every check, listed in `PLANTED`; tests require each to be
-found in the right column. `shop_clean` holds things that look wrong and are not (a long-tailed
-amount, a sparse column, negative temperatures), and must have no findings in nine random draws, and
-none in the first draw with the config removed. Both were made by the author of the checks, so the real datasets are
-the better evidence.
+Between them `shop_messy` and `factory_messy` have a problem planted for every check, listed in
+`PLANTED` and `PLANTED_ML`; tests require each to be found in the right column. `shop_clean` and
+`factory_clean` hold things that look wrong and are not (a long-tailed amount, a sparse column, overlapping
+classes), and must have no findings in seven random draws each. All were made by the author of the
+checks, so the real datasets are the better evidence.
 
-`measures/` count and collect evidence, `audits.py` turns that into scores, `categories.py` holds
+`measures/` count and collect evidence (`probe.py` is the small model), `advice.py` says what to do, `audits.py` turns that into scores, `categories.py` holds
 the weights, and `report/` renders. To add a check: a function in `measures/`, an entry in
 `audits.py`, a line in `categories.py`, and a planted problem in `examples/make_examples.py` (a test
 fails without one).
