@@ -106,11 +106,13 @@ def _almost_in_train(sp: Split, shared: list[str]) -> np.ndarray:
     whole_a, whole_b = (np.sum(list(p.values()), axis=0, dtype="uint64") for p in (a, b))
     for drop in [None, *vary]:
         x, y = (whole_a, whole_b) if drop is None else (whole_a - a[drop], whole_b - b[drop])
-        hit = np.isin(y, pd.unique(x[sp.in_train])) & sp.in_test & ~near
-        if hit.any():
+        # A hash table of the training rows, asked only about held-out rows not yet matched.
+        left = np.flatnonzero(sp.in_test & ~near)
+        hit = left[pd.Series(y[left]).isin(x[sp.in_train]).to_numpy()]
+        if len(hit):
             chance = chance_pairs(sp.train, [c for c in vary if c != drop], int(sp.in_test.sum()))
-            if chance * sp.in_train.mean() < 0.1 * hit.sum():
-                near |= hit
+            if chance * sp.in_train.mean() < 0.1 * len(hit):
+                near[hit] = True
     return near
 
 
