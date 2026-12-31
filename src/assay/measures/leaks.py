@@ -19,13 +19,20 @@ NEAR = 0.02  # a number is copied when it lands this close, in the label's order
 MOST = 0.8  # and when that holds for this share of rows
 
 
-def _bins(t: Table, name: str, bins: int = BINS) -> np.ndarray:
-    """A column as equal-sized bins, or its categories. Missing is a bin too."""
+def _bins(t: Table, name: str, rows: np.ndarray, bins: int = BINS) -> np.ndarray:
+    """These rows' places in the column's equal-sized bins, or its categories. Missing is a bin
+    too."""
     c = t.columns[name]
     if c.kind in {"numeric", "datetime"}:
-        # rank() orders dates and numbers alike and leaves the missing ones missing.
-        return c.values.reset_index(drop=True).rank(pct=True).mul(bins).fillna(0).apply(np.ceil).to_numpy(dtype=int)
-    return pd.factorize(c.raw)[0] + 1
+        v = c.values.to_numpy()
+        known = np.sort(v[~pd.isna(v)])
+        x, out = v[rows], np.zeros(len(rows), dtype=int)
+        has = ~pd.isna(x)
+        # What rank(pct=True) gives, ties sharing their average, without ranking every row.
+        rank = (np.searchsorted(known, x[has]) + 1 + np.searchsorted(known, x[has], "right")) / 2
+        out[has] = np.ceil(rank / len(known) * bins)
+        return out
+    return pd.factorize(c.raw)[0][rows] + 1
 
 
 def alone(codes: np.ndarray, y: np.ndarray, classes: int | None, half: np.ndarray) -> float:
@@ -132,7 +139,7 @@ def giveaway_columns(t: Table, s: Settings) -> tuple[list[tuple[str, str]], list
         bins = int(np.clip(len(rows) / (20 * (k or 2)), 5, BINS))
         for name in feature_columns(t, s):
             c = t.columns[name]
-            share = alone(_bins(t, name, bins)[rows], y, k, half)
+            share = alone(_bins(t, name, rows, bins), y, k, half)
             shares.append((share, name))
             empty = c.raw.isna().to_numpy()[rows].astype(int)
             by_gap = alone(empty, y, k, half) if c.missing else 0.0
@@ -146,7 +153,7 @@ def giveaway_columns(t: Table, s: Settings) -> tuple[list[tuple[str, str]], list
                 suspects.append((name, why))
             elif k is None or share >= s.limits["leak_copy"]:
                 right = copied_numbers(c, rows, y) if k is None else \
-                    random_mistakes(_bins(t, name, bins)[rows], y, k, half)
+                    random_mistakes(_bins(t, name, rows, bins), y, k, half)
                 if right:
                     why = (f"gives the label in {right:.0%} of rows, and its mistakes look random"
                            if k else f"settles the label almost exactly in {right:.0%} of rows")
@@ -197,11 +204,11 @@ def label_order(tables: Tables, s: Settings) -> Findings:
                 out.notes.append(f"{t.name}: in time order, so left to drift-over-time")
                 continue
         out.checked += 1
-        look = [("", "the row's place in the file", place * 20 // max(t.n, 1))]
+        look = [("", "the row's place in the file", place[rows] * 20 // max(t.n, 1))]
         if len(t.key) == 1 and t.columns[t.key[0]].kind == "numeric":
-            look.append((t.key[0], "the key", _bins(t, t.key[0])))
+            look.append((t.key[0], "the key", _bins(t, t.key[0], rows)))
         for column, what, codes in look:
-            share = alone(codes[rows], y, k, half)
+            share = alone(codes, y, k, half)
             if share >= s.limits["order_skill"]:
                 out.items.append(Finding(
                     t.name, column, f"{what} explains {share:.0%} of the label", 1.0, HEURISTIC))

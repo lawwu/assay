@@ -18,7 +18,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import ExtraTreesClassifier, ExtraTreesRegressor
 
 from assay.config import Settings
 from assay.gatherers.tables import Table
@@ -106,6 +105,9 @@ def folds(groups: np.ndarray, rng: np.random.Generator) -> np.ndarray:
 def fit_predict(classes: int | None, x: np.ndarray, y: np.ndarray,
                 new: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Train on (x, y); return predictions for `new` and the no-model guess for it."""
+    # Imported here because it takes about 2 s, and data without a label or a split never needs it.
+    from sklearn.ensemble import ExtraTreesClassifier, ExtraTreesRegressor
+
     params: dict[str, Any] = {"n_estimators": TREES, "min_samples_leaf": 3, "max_features": 0.5,
                               "random_state": 0, "n_jobs": max(1, (os.cpu_count() or 2) // 2)}
     if classes is None:

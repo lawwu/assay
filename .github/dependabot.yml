@@ -1,0 +1,30 @@
+# A version is proposed once it is 7 days old: a hijacked release is usually pulled before then.
+# Security fixes don't wait. Patches arrive apart from minor and major updates.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      uv-patch:
+        patterns: ['*']
+        update-types: [patch]
+      uv:
+        patterns: ['*']
+        update-types: [major, minor]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions-patch:
+        patterns: ['*']
+        update-types: [patch]
+      github-actions:
+        patterns: ['*']
+        update-types: [major, minor]

@@ -289,5 +289,3 @@ def weak_groups(tables: Tables, s: Settings) -> Findings:
                         f"{max(skill, 0):.0%} of the label, against {p.skill:.0%} overall",
                         len(where) / len(p.y), HEURISTIC, len(where)))
     return out
-
-

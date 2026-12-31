@@ -47,7 +47,11 @@ def gap(a: pd.Series, b: pd.Series, numbers: bool) -> tuple[float, str]:
     if len(a) and len(b) and numbers:
         x, z = (np.sort(_floats(v)) for v in (a, b))
         cuts = np.concatenate([x, z])
-        away = np.searchsorted(x, cuts, "right") / len(x) - np.searchsorted(z, cuts, "right") / len(z)
+        order = np.argsort(cuts, kind="stable")  # quick: it merges two sorted runs
+        cuts = cuts[order]
+        last = np.append(cuts[1:] != cuts[:-1], True)  # of equal values, count after them all
+        below = np.cumsum(order < len(x))[last]
+        away = below / len(x) - (np.flatnonzero(last) + 1 - below) / len(z)
         size = float(np.abs(away).max())
         how = f"median {np.median(x):.4g} became {np.median(z):.4g}"
         if np.median(x) == np.median(z):
@@ -142,8 +146,6 @@ def split_unseen(tables: Tables, s: Settings) -> Findings:
 def split_told_apart(tables: Tables, s: Settings) -> Findings:
     """Can a probe tell held-out rows from training rows? If so, they differ in some way, even
     one that no single column shows. (Rabanser et al., 2019, call this a domain classifier.)"""
-    from sklearn.metrics import roc_auc_score
-
     found, notes = splits(tables)
     out = Findings(notes=notes)
     rng = np.random.default_rng(0)
@@ -162,6 +164,8 @@ def split_told_apart(tables: Tables, s: Settings) -> Findings:
         for f in np.unique(fold):
             held = fold == f
             guess[held] = fit_predict(2, x[~held], y[~held], x[held])[0][:, 1]
+        from sklearn.metrics import roc_auc_score  # slow to import; often not needed
+
         auc = float(roc_auc_score(y, guess))
         text = (f"given one row of each, a probe picks the held-out one {auc:.0%} of the time "
                 "(50% is chance)")

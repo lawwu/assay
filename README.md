@@ -234,7 +234,7 @@ must be declared.
 - **Tables must fit in memory.** Text, images and nested data are not examined.
 - Row numbers count from 1 after the header, and after any lines that could not be read.
 
-**Speed.** 1 million rows by 20 columns takes about 25 seconds on a busy laptop
+**Speed.** 1 million rows by 20 columns takes about 20 seconds on a busy laptop
 (`examples/bench.py`), and Covertype (581,012 by 56) about 30.
 Counts such as missing values, repeats, keys, ranges and references use every row. Samples are used for
 correlations (100,000 rows, and the report says so), for guessing a column's type, for the sum-of-columns
@@ -249,8 +249,12 @@ uv run assay audit examples/shop_messy     # record problems; the budget fails, 
 uv run assay audit examples/shop_clean     # no findings, budget passes
 uv run python examples/label_noise.py      # the label-error study above
 uv run python examples/noisy_leaks.py      # the one-column leak study above
-uv run pytest && uv run ruff check && uv run ty check
+uv run pytest -n 4 && uv run ruff check && uv run ty check
 ```
+
+`uvx prek install` turns on the commit hooks. The GitHub workflows are locked to exact commits: after
+changing one, run [`gh actions-lock`](https://github.com/github/gh-actions-lock) and
+`uvx zizmor .github/`.
 
 Between them `shop_messy` and `factory_messy` have a problem planted for every check, listed in
 `PLANTED` and `PLANTED_ML`; tests require each to be found in the right column. `shop_clean` and
