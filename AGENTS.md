@@ -5,7 +5,7 @@ An auditor for datasets. The README's last section says what each folder does an
 ```bash
 uv sync --locked
 uv run pytest -k near_duplicates   # one area; tests that use the `shops` fixture take far longer
-uv run pytest && uv run ruff check && uv run ty check   # the whole suite takes minutes
+uv run pytest -n 4 && uv run ruff check && uv run ty check   # the whole suite takes minutes
 ```
 
 - **Don't run `ruff format`.** The code is wrapped by hand, and formatting would rewrite most files.

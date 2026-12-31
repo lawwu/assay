@@ -16,7 +16,12 @@ dependencies = [
 assay = "assay.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "ty>=0.0.1"]
+dev = [
+    "pytest>=8",
+    "pytest-xdist>=3.9.0",
+    "ruff>=0.6",
+    "ty>=0.0.1",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -27,6 +32,7 @@ packages = ["src/assay"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--dist=loadgroup"  # with -n, keeps tests that share the example reports together
 
 [tool.ty.environment]
 python-version = "3.11"

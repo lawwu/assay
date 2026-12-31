@@ -249,7 +249,7 @@ uv run assay audit examples/shop_messy     # record problems; the budget fails, 
 uv run assay audit examples/shop_clean     # no findings, budget passes
 uv run python examples/label_noise.py      # the label-error study above
 uv run python examples/noisy_leaks.py      # the one-column leak study above
-uv run pytest && uv run ruff check && uv run ty check
+uv run pytest -n 4 && uv run ruff check && uv run ty check
 ```
 
 `uvx prek install` turns on the commit hooks. The GitHub workflows are locked to exact commits: after
