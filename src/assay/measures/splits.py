@@ -48,7 +48,9 @@ def splits(tables: Tables) -> tuple[list[Split], list[str]]:
                         notes.append(f"read {t.name}.{column} as the split, going by its values")
         if column is None:
             continue
-        side = t.columns[column].raw.astype("string").str.strip().str.casefold()
+        codes, names = pd.factorize(t.columns[column].raw)  # a few values: tidy each only once
+        tidy = pd.Series(names).astype("string").str.strip().str.casefold()
+        side = tidy.reindex(codes).reset_index(drop=True)  # missing has code -1, so stays missing
         trained = side.isin(["train", "training"])
         if not trained.any():
             biggest = side.value_counts().index[0]
