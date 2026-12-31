@@ -252,6 +252,10 @@ uv run python examples/noisy_leaks.py      # the one-column leak study above
 uv run pytest && uv run ruff check && uv run ty check
 ```
 
+`uvx prek install` turns on the commit hooks. The GitHub workflows are locked to exact commits: after
+changing one, run [`gh actions-lock`](https://github.com/github/gh-actions-lock) and
+`uvx zizmor .github/`.
+
 Between them `shop_messy` and `factory_messy` have a problem planted for every check, listed in
 `PLANTED` and `PLANTED_ML`; tests require each to be found in the right column. `shop_clean` and
 `factory_clean` hold things that look wrong and are not (a long-tailed amount, a sparse column, overlapping
