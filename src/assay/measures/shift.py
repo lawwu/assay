@@ -146,8 +146,6 @@ def split_unseen(tables: Tables, s: Settings) -> Findings:
 def split_told_apart(tables: Tables, s: Settings) -> Findings:
     """Can a probe tell held-out rows from training rows? If so, they differ in some way, even
     one that no single column shows. (Rabanser et al., 2019, call this a domain classifier.)"""
-    from sklearn.metrics import roc_auc_score
-
     found, notes = splits(tables)
     out = Findings(notes=notes)
     rng = np.random.default_rng(0)
@@ -166,6 +164,8 @@ def split_told_apart(tables: Tables, s: Settings) -> Findings:
         for f in np.unique(fold):
             held = fold == f
             guess[held] = fit_predict(2, x[~held], y[~held], x[held])[0][:, 1]
+        from sklearn.metrics import roc_auc_score  # slow to import; often not needed
+
         auc = float(roc_auc_score(y, guess))
         text = (f"given one row of each, a probe picks the held-out one {auc:.0%} of the time "
                 "(50% is chance)")
