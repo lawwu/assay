@@ -234,7 +234,7 @@ must be declared.
 - **Tables must fit in memory.** Text, images and nested data are not examined.
 - Row numbers count from 1 after the header, and after any lines that could not be read.
 
-**Speed.** 1 million rows by 20 columns takes about 25 seconds on a busy laptop
+**Speed.** 1 million rows by 20 columns takes about 20 seconds on a busy laptop
 (`examples/bench.py`), and Covertype (581,012 by 56) about 30.
 Counts such as missing values, repeats, keys, ranges and references use every row. Samples are used for
 correlations (100,000 rows, and the report says so), for guessing a column's type, for the sum-of-columns
