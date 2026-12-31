@@ -10,11 +10,13 @@ repos:
       - id: detect-private-key
       - id: end-of-file-fixer
       - id: trailing-whitespace
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.8  # keep the same as ruff in uv.lock
+  - repo: local
     hooks:
       - id: ruff-check
-        args: [--fix]
+        name: ruff check
+        entry: uv run --locked ruff check --fix  # the version in uv.lock
+        language: system
+        types_or: [python, pyi]
   - repo: https://github.com/rhysd/actionlint
     rev: v1.7.12
     hooks:
