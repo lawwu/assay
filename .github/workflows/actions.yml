@@ -1,0 +1,25 @@
+# Checks on the workflows themselves:
+# - "Actions lock" fails when a workflow uses an action that actions.lock doesn't record, or when
+#   a recorded commit no longer matches upstream, as after a moved tag. After changing a workflow,
+#   relock with `gh actions-lock` and commit actions.lock with it.
+# - "zizmor" looks for unpinned actions, broad token permissions, leaked credentials and injection.
+name: actions
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lockfile:
+    name: Actions lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: lawwu/actions/verify-actions-lock@verify-actions-lock/v1.0.0
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: lawwu/actions/zizmor@zizmor/v1.0.0
