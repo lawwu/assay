@@ -49,6 +49,7 @@ class Column:
     stray: pd.Series | None = None  # raw values that did not parse as the column's kind
     whole: bool = False  # numeric with no fractions
     formats: pd.Series | None = None  # for dates read from text, each value's format
+    hashed: np.ndarray | None = None  # filled in by measures.hashing.column_hash
 
 
 @dataclass

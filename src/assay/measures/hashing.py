@@ -21,7 +21,18 @@ BIG = 2**53  # past this a float cannot hold every whole number
 
 
 def column_hash(c: Column, loose: bool = False) -> np.ndarray:
-    """Hash a column's values. `loose` ignores case, outer spaces and digits past the 4th."""
+    """Hash a column's values. `loose` ignores case, outer spaces and digits past the 4th.
+
+    The exact hash is kept, 8 bytes a row, because most checks that compare rows need it."""
+    if loose:
+        return _hash(c, loose=True)
+    if c.hashed is None:
+        c.hashed = _hash(c, loose=False)
+        c.hashed.flags.writeable = False  # shared, so nobody may change it in place
+    return c.hashed
+
+
+def _hash(c: Column, loose: bool) -> np.ndarray:
     # Text that would not parse as the column's kind must still tell rows apart.
     kind = "text" if c.stray is not None and len(c.stray) and not loose else c.kind
     if kind == "numeric":
