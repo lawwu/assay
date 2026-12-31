@@ -47,7 +47,11 @@ def gap(a: pd.Series, b: pd.Series, numbers: bool) -> tuple[float, str]:
     if len(a) and len(b) and numbers:
         x, z = (np.sort(_floats(v)) for v in (a, b))
         cuts = np.concatenate([x, z])
-        away = np.searchsorted(x, cuts, "right") / len(x) - np.searchsorted(z, cuts, "right") / len(z)
+        order = np.argsort(cuts, kind="stable")  # quick: it merges two sorted runs
+        cuts = cuts[order]
+        last = np.append(cuts[1:] != cuts[:-1], True)  # of equal values, count after them all
+        below = np.cumsum(order < len(x))[last]
+        away = below / len(x) - (np.flatnonzero(last) + 1 - below) / len(z)
         size = float(np.abs(away).max())
         how = f"median {np.median(x):.4g} became {np.median(z):.4g}"
         if np.median(x) == np.median(z):
